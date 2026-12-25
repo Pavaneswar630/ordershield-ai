@@ -1,0 +1,26 @@
+# Optional Kafka + Redis profile
+# Activate with: SPRING_PROFILES_ACTIVE=local,kafka docker compose --profile kafka up -d
+spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    listener:
+      auto-startup: true
+    consumer:
+      auto-offset-reset: earliest
+      group-id: ${app.saga.kafka.group-id:ordershield-saga-consumer}
+    producer:
+      acks: all
+      retries: 3
+
+app:
+  saga:
+    broker: kafka
+  redis:
+    enabled: true
+
+management:
+  health:
+    kafka:
+      enabled: true
+    redis:
+      enabled: true

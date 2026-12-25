@@ -1,0 +1,93 @@
+name: ordershield-ai
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ordershield-postgres
+    environment:
+      POSTGRES_DB: ordershield
+      POSTGRES_USER: ${DATABASE_USERNAME:-ordershield}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-ordershield_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USERNAME:-ordershield} -d ordershield"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ordershield-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
+      PORT: 8080
+      DATABASE_URL: jdbc:postgresql://postgres:5432/ordershield
+      DATABASE_USERNAME: ${DATABASE_USERNAME:-ordershield}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:-ordershield_dev}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-ordershield-local-dev-secret-change-me-32-bytes-minimum}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost:8080}
+      MCP_API_KEY: ${MCP_API_KEY:-ordershield-mcp-local-dev-key}
+      APP_SAGA_BROKER: ${APP_SAGA_BROKER:-outbox}
+      APP_REDIS_ENABLED: ${APP_REDIS_ENABLED:-false}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8080:8080"
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # ============================================================
+  # Optional Kafka + Redis Profile
+  # Start with: docker compose --profile kafka up -d
+  # ============================================================
+  kafka:
+    profiles: ["kafka"]
+    image: apache/kafka:3.9.0
+    container_name: ordershield-kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      CLUSTER_ID: "MkU3OEVBNTcwNTJENDM2Qk"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  redis:
+    profiles: ["kafka"]
+    image: redis:7-alpine
+    container_name: ordershield-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

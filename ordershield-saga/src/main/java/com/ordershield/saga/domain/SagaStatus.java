@@ -1,0 +1,13 @@
+package com.ordershield.saga.domain;
+
+public enum SagaStatus {
+    STARTED,
+    PAYMENT_CAPTURED,
+    INVENTORY_RESERVED,
+    INVENTORY_RESERVE_FAILED,
+    SHIPMENT_CREATED,
+    COMPLETED,
+    COMPENSATION_PENDING,
+    COMPENSATED,
+    STUCK_MANUAL_REVIEW
+}

@@ -1,0 +1,12 @@
+dependencies {
+    api project(':ordershield-saga')
+
+    // Spring AI 2.1.x: Gemini Chat + Embeddings + PgVectorStore + JDBC Session API
+    api 'org.springframework.ai:spring-ai-starter-model-google-genai'
+    api 'org.springframework.ai:spring-ai-starter-model-google-genai-embedding'
+    api 'org.springframework.ai:spring-ai-starter-vector-store-pgvector'
+    api 'org.springframework.ai:spring-ai-starter-model-session-jdbc'
+    api 'org.springframework.ai:spring-ai-session-advisor'
+
+    implementation 'org.springframework.boot:spring-boot-starter-json'
+}

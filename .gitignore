@@ -1,0 +1,26 @@
+# Build outputs
+.gradle/
+build/
+**/build/
+target/
+*.jar
+*.war
+*.class
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.env.local
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

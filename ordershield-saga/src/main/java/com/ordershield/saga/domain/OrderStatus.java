@@ -1,0 +1,16 @@
+package com.ordershield.saga.domain;
+
+public enum OrderStatus {
+    PLACED,
+    PAYMENT_CAPTURED,
+    SHIPPED,
+    PARTIALLY_DELIVERED,
+    DELIVERED,
+    RETURN_REQUESTED,
+    DISPUTED,
+    REFUND_PENDING_APPROVAL,
+    PARTIALLY_REFUNDED,
+    REFUNDED,
+    CANCELLED_COMPENSATED,
+    STUCK_SAGA
+}

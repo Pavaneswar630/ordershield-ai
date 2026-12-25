@@ -1,0 +1,9 @@
+dependencies {
+    api project(':ordershield-saga')
+
+    // Spring AI 2.1 MCP server (MODERN stateless protocol over WebMVC)
+    api 'org.springframework.ai:spring-ai-starter-mcp-server-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-json'
+}

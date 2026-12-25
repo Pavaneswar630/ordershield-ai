@@ -1,0 +1,129 @@
+package com.ordershield.api.controller;
+
+import com.ordershield.agent.model.DisputeRequest;
+import com.ordershield.agent.model.ResolutionPlan;
+import com.ordershield.agent.service.OrderResolutionAgent;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+@RestController
+@RequestMapping("/api/disputes")
+public class DisputeController {
+
+    private final OrderResolutionAgent resolutionAgent;
+    private final JdbcTemplate jdbcTemplate;
+
+    public DisputeController(OrderResolutionAgent resolutionAgent, JdbcTemplate jdbcTemplate) {
+        this.resolutionAgent = resolutionAgent;
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @PostMapping("/resolve")
+    public ResolutionPlan resolve(
+            @Valid @RequestBody ResolvePayload payload,
+            Authentication authentication) {
+        String actor = authentication != null ? authentication.getName() : "anonymous@demo.com";
+        return resolutionAgent.resolve(
+                new DisputeRequest(
+                        payload.orderId(),
+                        payload.sessionId(),
+                        payload.message(),
+                        payload.categoryOverride(),
+                        payload.requestedRefundPaise(),
+                        payload.noReturnRequested()
+                ),
+                actor
+        );
+    }
+
+    /**
+     * Streams progress events (PII masking -> RAG policy lookup -> risk gate -> structured plan) over SSE.
+     */
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamResolution(
+            @Valid @RequestBody ResolvePayload payload,
+            Authentication authentication) {
+
+        String actor = authentication != null ? authentication.getName() : "anonymous@demo.com";
+        SseEmitter emitter = new SseEmitter(60_000L);
+
+        CompletableFuture.runAsync(() -> {
+            try {
+                sendEvent(emitter, "stage", Map.of("step", "PII_MASKING", "message", "Redacting sensitive PII before model invocation..."));
+                sendEvent(emitter, "stage", Map.of("step", "POLICY_RAG", "message", "Retrieving effective marketplace policies from pgvector..."));
+
+                ResolutionPlan plan = resolutionAgent.resolve(
+                        new DisputeRequest(
+                                payload.orderId(),
+                                payload.sessionId(),
+                                payload.message(),
+                                payload.categoryOverride(),
+                                payload.requestedRefundPaise(),
+                                payload.noReturnRequested()
+                        ),
+                        actor
+                );
+
+                sendEvent(emitter, "stage", Map.of(
+                        "step", "RISK_GATE",
+                        "message", plan.requiresApproval()
+                                ? "Routed to OPS_LEAD Approval Queue (" + plan.approvalTicketId() + ")"
+                                : "Risk gate cleared: " + plan.riskTier()
+                ));
+                sendEvent(emitter, "plan", plan);
+                sendEvent(emitter, "done", Map.of("status", "COMPLETED"));
+                emitter.complete();
+            } catch (Exception ex) {
+                try {
+                    sendEvent(emitter, "error", Map.of("error", ex.getMessage() == null ? "Resolution error" : ex.getMessage()));
+                } catch (IOException ignored) {
+                }
+                emitter.completeWithError(ex);
+            }
+        });
+
+        return emitter;
+    }
+
+    @GetMapping("/sessions/{sessionId}")
+    public List<Map<String, Object>> getSessionEvents(@PathVariable String sessionId) {
+        return jdbcTemplate.queryForList(
+                """
+                SELECT seq, id, session_id, "timestamp", event_type, message_type, payload, synthetic, archived
+                FROM AI_SESSION_EVENT
+                WHERE session_id = ?
+                ORDER BY seq ASC
+                LIMIT 100
+                """,
+                sessionId
+        );
+    }
+
+    private void sendEvent(SseEmitter emitter, String name, Object data) throws IOException {
+        emitter.send(SseEmitter.event().name(name).data(data));
+    }
+
+    public record ResolvePayload(
+            @NotBlank String orderId,
+            String sessionId,
+            @NotBlank String message,
+            String categoryOverride,
+            Long requestedRefundPaise,
+            boolean noReturnRequested
+    ) {}
+}

@@ -1,0 +1,107 @@
+spring:
+  application:
+    name: ordershield-ai
+
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/ordershield}
+    username: ${DATABASE_USERNAME:ordershield}
+    password: ${DATABASE_PASSWORD:ordershield_dev}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+      idle-timeout: 30000
+      connection-timeout: 20000
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+
+  kafka:
+    listener:
+      auto-startup: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 2000ms
+
+  ai:
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          options:
+            model: gemini-2.5-flash
+            temperature: 0.1
+        embedding:
+          text:
+            options:
+              model: gemini-embedding-001
+              dimensions: 768
+              task-type: RETRIEVAL_DOCUMENT
+    vectorstore:
+      pgvector:
+        initialize-schema: false
+        schema-name: public
+        table-name: policy_documents
+        dimensions: 768
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+    session:
+      repository:
+        jdbc:
+          initialize-schema: never
+    mcp:
+      server:
+        name: ordershield-mcp
+        version: 1.0.0
+        protocol: MODERN
+        type: SYNC
+        modern:
+          mcp-endpoint: /mcp
+
+server:
+  port: ${PORT:8080}
+  compression:
+    enabled: true
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+  health:
+    kafka:
+      enabled: false
+    redis:
+      enabled: false
+
+app:
+  saga:
+    broker: ${APP_SAGA_BROKER:outbox}
+    outbox:
+      poll-enabled: true
+      poll-interval-ms: 5000
+    kafka:
+      topic: ordershield.saga.events
+      group-id: ordershield-saga-consumer
+  redis:
+    enabled: ${APP_REDIS_ENABLED:false}
+  security:
+    jwt-secret: ${JWT_SECRET:ordershield-local-dev-secret-change-me-32-bytes-minimum}
+    jwt-ttl-seconds: 28800
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  mcp:
+    allowed-origins: ${MCP_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:8080}
+    api-key: ${MCP_API_KEY:ordershield-mcp-local-dev-key}
+  rate-limit:
+    requests-per-minute: 60

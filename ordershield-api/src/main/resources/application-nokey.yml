@@ -1,0 +1,9 @@
+# Optional profile to boot cleanly without a GEMINI_API_KEY (DB + Saga + Ops Approval Queue + deterministic fallback)
+spring:
+  ai:
+    model:
+      chat: none
+      embedding: none
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration

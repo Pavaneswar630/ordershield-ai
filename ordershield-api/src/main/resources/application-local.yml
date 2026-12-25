@@ -1,0 +1,6 @@
+# Local development profile (docker-compose postgres or local pgvector)
+logging:
+  level:
+    com.ordershield: DEBUG
+    org.springframework.ai: INFO
+    org.flywaydb: INFO

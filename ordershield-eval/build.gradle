@@ -1,0 +1,17 @@
+dependencies {
+    testImplementation project(':ordershield-saga')
+    testImplementation project(':ordershield-agent')
+    testImplementation project(':ordershield-mcp')
+    testImplementation 'org.springframework.ai:spring-ai-advisors-vector-store'
+    testImplementation 'org.springframework.boot:spring-boot-starter-json'
+    testImplementation 'org.mockito:mockito-core'
+    testImplementation 'org.mockito:mockito-junit-jupiter'
+}
+
+tasks.register('eval', Test) {
+    description = 'Runs OrderShield AI evaluation suites (groundedness, risk routing, PII redaction, paise math)'
+    group = 'verification'
+    useJUnitPlatform {
+        includeTags 'eval'
+    }
+}
