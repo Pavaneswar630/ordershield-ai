@@ -67,12 +67,22 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource(
             @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:3000}") String originsCsv) {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(Arrays.stream(originsCsv.split(","))
+        List<String> origins = Arrays.stream(originsCsv.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .toList());
+                .toList();
+
+        List<String> exactOrigins = origins.stream().filter(o -> !o.contains("*")).toList();
+        List<String> patternOrigins = origins.stream().filter(o -> o.contains("*")).toList();
+
+        if (!exactOrigins.isEmpty()) {
+            config.setAllowedOrigins(exactOrigins);
+        }
+        if (!patternOrigins.isEmpty()) {
+            config.setAllowedOriginPatterns(patternOrigins);
+        }
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "X-MCP-API-Key", "Idempotency-Key"));
+        config.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept", "X-MCP-API-Key", "Idempotency-Key"));
         config.setExposedHeaders(List.of("X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
