@@ -134,6 +134,23 @@ body {
   color: #e0f2fe;
 }
 
+.account-login {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.account-login input {
+  width: 150px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
 .tabs {
   display: flex;
   gap: 8px;

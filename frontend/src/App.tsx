@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import { api } from './api';
 import type {
   AuthSession,
@@ -14,7 +15,6 @@ import { formatPaise } from './types';
 type TabKey = 'chat' | 'orders' | 'approvals';
 
 const DEMO_ACCOUNTS = [
-  { email: 'ops-lead@demo.com', label: 'Ops Lead', role: 'OPS_LEAD' },
   { email: 'agent@demo.com', label: 'Support Agent', role: 'SUPPORT_AGENT' },
   { email: 'customer@demo.com', label: 'Customer', role: 'CUSTOMER' },
 ];
@@ -24,6 +24,10 @@ export default function App() {
   const [warmup, setWarmup] = useState<WarmupStatus | null>(null);
   const [warmupError, setWarmupError] = useState<string | null>(null);
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [accountLoginOpen, setAccountLoginOpen] = useState(false);
+  const [accountEmail, setAccountEmail] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [accountLoginBusy, setAccountLoginBusy] = useState(false);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [selectedOrderId, setSelectedOrderId] = useState<string>('ORD-SAGA-9001');
   const [timeline, setTimeline] = useState<OrderTimeline | null>(null);
@@ -74,7 +78,24 @@ export default function App() {
     }
   }, [loadData]);
 
-  // Initial cold-start warmup probe + default demo sign-in as OPS_LEAD
+  async function handleAccountLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAccountLoginBusy(true);
+    setGlobalError(null);
+    try {
+      const auth = await api.login(accountEmail, accountPassword);
+      setSession(auth);
+      setAccountPassword('');
+      setAccountLoginOpen(false);
+      await loadData(auth);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'Login failed');
+    } finally {
+      setAccountLoginBusy(false);
+    }
+  }
+
+  // Initial cold-start warmup probe + least-privilege demo sign-in.
   useEffect(() => {
     let active = true;
     api.warmup()
@@ -82,7 +103,7 @@ export default function App() {
         if (!active) return;
         setWarmup(status);
         setWarmupError(null);
-        return switchDemoRole('ops-lead@demo.com');
+        return switchDemoRole('customer@demo.com');
       })
       .catch((err) => {
         if (!active) return;
@@ -210,6 +231,38 @@ export default function App() {
               {acct.label}
             </button>
           ))}
+          <button
+            className="role-btn"
+            type="button"
+            onClick={() => setAccountLoginOpen((open) => !open)}
+          >
+            {session?.role === 'OPS_LEAD' ? 'OPS_LEAD Account' : 'Secure Account Login'}
+          </button>
+          {accountLoginOpen && (
+            <form className="account-login" onSubmit={handleAccountLogin}>
+              <input
+                type="email"
+                autoComplete="username"
+                aria-label="Account email"
+                placeholder="Account email"
+                required
+                value={accountEmail}
+                onChange={(event) => setAccountEmail(event.target.value)}
+              />
+              <input
+                type="password"
+                autoComplete="current-password"
+                aria-label="Account password"
+                placeholder="Password"
+                required
+                value={accountPassword}
+                onChange={(event) => setAccountPassword(event.target.value)}
+              />
+              <button className="role-btn" type="submit" disabled={accountLoginBusy}>
+                {accountLoginBusy ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+          )}
         </div>
       </header>
 

@@ -5,6 +5,7 @@ import com.ordershield.agent.model.ResolutionPlan;
 import com.ordershield.agent.service.OrderResolutionAgent;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -36,8 +38,9 @@ public class DisputeController {
     @PostMapping("/resolve")
     public ResolutionPlan resolve(
             @Valid @RequestBody ResolvePayload payload,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
-        String actor = authentication != null ? authentication.getName() : "anonymous@demo.com";
+        String actor = authentication.getName();
         return resolutionAgent.resolve(
                 new DisputeRequest(
                         payload.orderId(),
@@ -45,7 +48,8 @@ public class DisputeController {
                         payload.message(),
                         payload.categoryOverride(),
                         payload.requestedRefundPaise(),
-                        payload.noReturnRequested()
+                        payload.noReturnRequested(),
+                        idempotencyKey
                 ),
                 actor
         );
@@ -57,9 +61,10 @@ public class DisputeController {
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamResolution(
             @Valid @RequestBody ResolvePayload payload,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
 
-        String actor = authentication != null ? authentication.getName() : "anonymous@demo.com";
+        String actor = authentication.getName();
         SseEmitter emitter = new SseEmitter(60_000L);
 
         CompletableFuture.runAsync(() -> {
@@ -74,7 +79,8 @@ public class DisputeController {
                                 payload.message(),
                                 payload.categoryOverride(),
                                 payload.requestedRefundPaise(),
-                                payload.noReturnRequested()
+                                payload.noReturnRequested(),
+                                idempotencyKey
                         ),
                         actor
                 );
@@ -123,7 +129,7 @@ public class DisputeController {
             String sessionId,
             @NotBlank String message,
             String categoryOverride,
-            Long requestedRefundPaise,
+            @Positive Long requestedRefundPaise,
             boolean noReturnRequested
     ) {}
 }

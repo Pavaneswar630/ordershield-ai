@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,7 +23,7 @@ import java.util.Map;
 /**
  * Idempotent startup seeder using INSERT ... ON CONFLICT DO NOTHING.
  * Seeds:
- *   - 3 demo users (customer@demo.com, agent@demo.com, ops-lead@demo.com)
+ *   - limited customer/support demo users and an optional explicitly configured OPS_LEAD
  *   - 10 realistic marketplace orders (electronics open-box mismatch, split-shipment SLA breach,
  *     apparel return, high-value refund, expired window, transit damage, etc.)
  *   - 1 stuck saga order (ORD-SAGA-9001: PAYMENT_CAPTURED with INVENTORY_RESERVE_FAILED)
@@ -36,14 +37,20 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final JdbcTemplate jdbcTemplate;
     private final PasswordEncoder passwordEncoder;
     private final VectorStore vectorStore;
+    private final String opsLeadEmail;
+    private final String opsLeadPassword;
 
     public DemoDataSeeder(
             JdbcTemplate jdbcTemplate,
             PasswordEncoder passwordEncoder,
-            ObjectProvider<VectorStore> vectorStoreProvider) {
+            ObjectProvider<VectorStore> vectorStoreProvider,
+            @Value("${app.seed.ops-lead-email:}") String opsLeadEmail,
+            @Value("${app.seed.ops-lead-password:}") String opsLeadPassword) {
         this.jdbcTemplate = jdbcTemplate;
         this.passwordEncoder = passwordEncoder;
         this.vectorStore = vectorStoreProvider.getIfAvailable();
+        this.opsLeadEmail = opsLeadEmail;
+        this.opsLeadPassword = opsLeadPassword;
     }
 
     @Override
@@ -60,7 +67,38 @@ public class DemoDataSeeder implements ApplicationRunner {
         String demoHash = passwordEncoder.encode("demo1234");
         seedUser("usr-cust-1", "customer@demo.com", demoHash, "Aarav Sharma", "CUSTOMER");
         seedUser("usr-agent-1", "agent@demo.com", demoHash, "Neha Verma", "SUPPORT_AGENT");
-        seedUser("usr-ops-1", "ops-lead@demo.com", demoHash, "Rohan Kulkarni", "OPS_LEAD");
+        if (opsLeadEmail.isBlank() && opsLeadPassword.isBlank()) {
+            jdbcTemplate.update(
+                    "DELETE FROM users WHERE role = 'OPS_LEAD' AND (email = 'ops-lead@demo.com' OR id = 'usr-ops-configured')");
+            return;
+        }
+        if (opsLeadEmail.isBlank() || opsLeadPassword.length() < 12) {
+            throw new IllegalStateException(
+                    "Configure both ORDERSHIELD_OPS_LEAD_EMAIL and an ORDERSHIELD_OPS_LEAD_PASSWORD of at least 12 characters.");
+        }
+        String normalizedOpsLeadEmail = opsLeadEmail.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!normalizedOpsLeadEmail.contains("@")
+                || normalizedOpsLeadEmail.equals("customer@demo.com")
+                || normalizedOpsLeadEmail.equals("agent@demo.com")) {
+            throw new IllegalStateException("Configure a valid OPS_LEAD email distinct from the demo customer and support accounts.");
+        }
+        jdbcTemplate.update(
+                "DELETE FROM users WHERE id = 'usr-ops-configured' AND email <> ? AND role = 'OPS_LEAD'",
+                normalizedOpsLeadEmail
+        );
+        if (!"ops-lead@demo.com".equalsIgnoreCase(opsLeadEmail.trim())) {
+            jdbcTemplate.update("DELETE FROM users WHERE email = 'ops-lead@demo.com' AND role = 'OPS_LEAD'");
+        }
+        jdbcTemplate.update(
+                """
+                INSERT INTO users (id, email, password_hash, full_name, role)
+                VALUES ('usr-ops-configured', ?, ?, 'Operations Lead', 'OPS_LEAD')
+                ON CONFLICT (email) DO UPDATE
+                SET password_hash = EXCLUDED.password_hash, full_name = EXCLUDED.full_name, role = EXCLUDED.role
+                """,
+                normalizedOpsLeadEmail,
+                passwordEncoder.encode(opsLeadPassword)
+        );
     }
 
     private void seedUser(String id, String email, String hash, String name, String role) {

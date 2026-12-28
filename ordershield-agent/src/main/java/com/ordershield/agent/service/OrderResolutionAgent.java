@@ -16,6 +16,7 @@ import com.ordershield.saga.domain.ReturnWindowCheck;
 import com.ordershield.saga.domain.RiskTier;
 import com.ordershield.saga.domain.SagaStatus;
 import com.ordershield.saga.service.ApprovalGateService;
+import com.ordershield.saga.service.IdempotencyService;
 import com.ordershield.saga.service.OrderQueryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,17 +60,23 @@ public class OrderResolutionAgent {
 
         String category = resolveCategory(order, request.categoryOverride());
         PiiMasker.RedactionResult piiCheck = PiiMasker.mask(request.message());
+        String idempotencyKey = request.idempotencyKey() == null || request.idempotencyKey().isBlank()
+                ? "dispute:" + order.orderId() + ":" + IdempotencyService.sha256(
+                        order.orderId() + "|" + request.message() + "|" + category + "|"
+                                + request.requestedRefundPaise() + "|" + request.noReturnRequested())
+                : request.idempotencyKey().trim();
 
         if (chatClient != null) {
             try {
-                return resolveWithGemini(request, order, sessionId, category, actorEmail, piiCheck.redactionCount());
+                return resolveWithGemini(
+                        request, order, sessionId, category, actorEmail, piiCheck.redactionCount(), idempotencyKey);
             } catch (Exception ex) {
                 log.warn("Gemini ChatClient failed for order={} (falling back to deterministic policy planner): {}",
                         order.orderId(), ex.getMessage());
             }
         }
 
-        return resolveDeterministic(request, order, sessionId, category, actorEmail, piiCheck);
+        return resolveDeterministic(request, order, sessionId, category, actorEmail, piiCheck, idempotencyKey);
     }
 
     private ResolutionPlan resolveWithGemini(
@@ -78,9 +85,10 @@ public class OrderResolutionAgent {
             String sessionId,
             String category,
             String actorEmail,
-            int piiCount) {
+            int piiCount,
+            String idempotencyKey) {
 
-        AgentToolContext.set(sessionId, actorEmail);
+        AgentToolContext.set(sessionId, actorEmail, idempotencyKey);
         try {
             String userPrompt = """
                     Order ID: %s
@@ -130,7 +138,8 @@ public class OrderResolutionAgent {
                     plan.customerMessage(),
                     plan.nextSteps(),
                     piiCount,
-                    "GEMINI_2_5_FLASH"
+                    "GEMINI_2_5_FLASH",
+                    List.copyOf(AgentToolContext.current().toolCalls())
             );
         } finally {
             AgentToolContext.clear();
@@ -147,7 +156,8 @@ public class OrderResolutionAgent {
             String sessionId,
             String category,
             String actorEmail,
-            PiiMasker.RedactionResult piiCheck) {
+            PiiMasker.RedactionResult piiCheck,
+            String idempotencyKey) {
 
         String lowerMsg = piiCheck.maskedText().toLowerCase(Locale.ROOT);
         ReturnWindowCheck window = orderQueryService.verifyReturnWindow(order.orderId());
@@ -165,7 +175,7 @@ public class OrderResolutionAgent {
                     false,
                     citations.isEmpty() ? List.of("POL-FLK-SAGA-03") : citations,
                     "Order stuck in PAYMENT_CAPTURED with INVENTORY_RESERVE_FAILED; requires OPS_LEAD payment reversal sign-off.",
-                    "resolve:saga:" + order.orderId()
+                    idempotencyKey
             );
             return new ResolutionPlan(
                     order.orderId(),
@@ -181,7 +191,8 @@ public class OrderResolutionAgent {
                     "We identified a stuck inventory reservation after your payment was captured. An Ops Lead approval ticket (" + ticket.ticketId() + ") has been opened to safely reverse " + ticket.amountFormatted() + ".",
                     List.of("Verify gateway capture reference " + order.paymentRef(), "OPS_LEAD approves " + ticket.ticketId() + " in Ops Approval Queue", "Outbox emits SAGA_COMPENSATION_EXECUTED"),
                     piiCheck.redactionCount(),
-                    "POLICY_FALLBACK_NO_GEMINI_KEY"
+                    "POLICY_FALLBACK_NO_GEMINI_KEY",
+                    List.of("requestStuckSagaCompensation")
             );
         }
 
@@ -196,8 +207,6 @@ public class OrderResolutionAgent {
                 : (lowerMsg.contains("sla") || lowerMsg.contains("delay") || lowerMsg.contains("late"))
                 ? MoneyPaise.ofRupees(250).value()
                 : order.refundableBalance().value();
-
-        amountPaise = Math.min(amountPaise, order.refundableBalance().value());
 
         if (amountPaise <= 0L) {
             return new ResolutionPlan(
@@ -214,7 +223,8 @@ public class OrderResolutionAgent {
                     "This order has already been fully refunded (" + order.refundedFormatted() + ").",
                     List.of("Share refund ledger receipt with customer"),
                     piiCheck.redactionCount(),
-                    "POLICY_FALLBACK_NO_GEMINI_KEY"
+                    "POLICY_FALLBACK_NO_GEMINI_KEY",
+                    List.of()
             );
         }
 
@@ -232,7 +242,7 @@ public class OrderResolutionAgent {
                 !noReturn,
                 citations,
                 rationale,
-                null
+                idempotencyKey
         );
 
         boolean needsApproval = ticket.riskTier() == RiskTier.APPROVAL_REQUIRED;
@@ -258,7 +268,8 @@ public class OrderResolutionAgent {
                 msg,
                 steps,
                 piiCheck.redactionCount(),
-                "POLICY_FALLBACK_NO_GEMINI_KEY"
+                "POLICY_FALLBACK_NO_GEMINI_KEY",
+                List.of(noReturn ? "requestNoReturnRefund" : "initiateStandardRefund")
         );
     }
 

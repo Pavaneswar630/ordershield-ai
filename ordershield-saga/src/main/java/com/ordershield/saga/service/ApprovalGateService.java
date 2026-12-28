@@ -4,6 +4,7 @@ import com.ordershield.saga.domain.ActionType;
 import com.ordershield.saga.domain.MoneyPaise;
 import com.ordershield.saga.domain.OrderRecord;
 import com.ordershield.saga.domain.OrderStatus;
+import com.ordershield.saga.domain.OrderItemRecord;
 import com.ordershield.saga.domain.ResolutionTicket;
 import com.ordershield.saga.domain.RiskTier;
 import com.ordershield.saga.domain.SagaStatus;
@@ -67,7 +68,7 @@ public class ApprovalGateService {
             String rationale,
             String suppliedIdempotencyKey) {
 
-        OrderRecord order = orderQueryService.getOrder(orderId);
+        OrderRecord order = orderQueryService.lockOrder(orderId);
         MoneyPaise amount = MoneyPaise.ofPaise(amountPaise);
         if (amount.isZero() && requestedAction == ActionType.SAGA_COMPENSATION) {
             amount = order.refundableBalance();
@@ -75,25 +76,27 @@ public class ApprovalGateService {
         if (amount.isZero()) {
             throw new InvalidStateTransitionException("Action amount must be greater than zero paise.");
         }
-        if (amount.isGreaterThan(order.refundableBalance())) {
-            throw new InvalidStateTransitionException(
-                    "Requested amount " + amount.formatInr()
-                            + " exceeds refundable balance " + order.refundableBalance().formatInr()
-                            + " on order " + orderId);
-        }
 
         RiskPolicyEvaluator.RiskDecision decision = riskPolicyEvaluator.evaluate(requestedAction, amount, returnRequired);
-        String idemKey = (suppliedIdempotencyKey == null || suppliedIdempotencyKey.isBlank())
-                ? "action:" + orderId + ":" + decision.resolvedAction() + ":" + amount.value() + ":" + UUID.randomUUID().toString().substring(0, 8)
-                : suppliedIdempotencyKey.trim();
-
         String canonical = orderId + "|" + decision.resolvedAction() + "|" + amount.value() + "|" + returnRequired;
+        String attempt = suppliedIdempotencyKey == null || suppliedIdempotencyKey.isBlank()
+                ? canonical
+                : suppliedIdempotencyKey.trim();
+        String idemKey = "order:" + orderId + ":attempt:" + IdempotencyService.sha256(attempt);
         Optional<String> previous = idempotencyService.claimOrGetPrevious(idemKey, "SUBMIT_" + decision.resolvedAction(), canonical);
         if (previous.isPresent()) {
             return jsonMapper.readValue(previous.get(), ResolutionTicket.class);
         }
 
         try {
+            if (amount.isGreaterThan(order.refundableBalance())) {
+                throw new InvalidStateTransitionException(
+                        "Requested amount " + amount.formatInr()
+                                + " exceeds refundable balance " + order.refundableBalance().formatInr()
+                                + " on order " + orderId);
+            }
+            validateRefundEligibility(order, amount, requestedAction);
+
             String ticketId = "TKT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
             String citationsJson = jsonMapper.writeValueAsString(policyCitations == null ? List.of() : policyCitations);
             String fullRationale = rationale + " [Policy Gate: " + decision.reason() + "]";
@@ -164,16 +167,16 @@ public class ApprovalGateService {
     @Transactional
     public ResolutionTicket decideApproval(String ticketId, boolean approve, String reviewerEmail, String reviewerNotes) {
         ResolutionTicket ticket = orderQueryService.getTicket(ticketId);
+        OrderRecord order = orderQueryService.lockOrder(ticket.orderId());
+        ticket = orderQueryService.getTicket(ticketId);
         if (ticket.status() != TicketStatus.PENDING_APPROVAL) {
             throw new InvalidStateTransitionException(
                     "Ticket " + ticketId + " is already in terminal state " + ticket.status());
         }
-
-        OrderRecord order = orderQueryService.getOrder(ticket.orderId());
         Instant now = Instant.now();
 
         if (!approve) {
-            jdbcTemplate.update(
+            int updated = jdbcTemplate.update(
                     """
                     UPDATE resolution_tickets
                     SET status = 'REJECTED', reviewer_email = ?, reviewer_notes = ?, decided_at = ?
@@ -181,6 +184,9 @@ public class ApprovalGateService {
                     """,
                     reviewerEmail, reviewerNotes, java.sql.Timestamp.from(now), ticketId
             );
+            if (updated != 1) {
+                throw new InvalidStateTransitionException("Concurrent modification detected for ticket " + ticketId);
+            }
             OrderStatus reverted = order.orderStatus() == OrderStatus.REFUND_PENDING_APPROVAL
                     ? OrderStatus.DISPUTED
                     : order.orderStatus();
@@ -268,14 +274,19 @@ public class ApprovalGateService {
             nextSagaStatus = order.sagaStatus();
         }
 
-        jdbcTemplate.update(
+        int updated = jdbcTemplate.update(
                 """
                 UPDATE orders
-                SET refunded_paise = ?, order_status = ?, saga_status = ?, updated_at = NOW(), version = version + 1
-                WHERE order_id = ?
+                SET refunded_paise = refunded_paise + ?, order_status = ?, saga_status = ?, updated_at = NOW(), version = version + 1
+                WHERE order_id = ? AND refunded_paise = ? AND refunded_paise <= total_paise - ?
                 """,
-                newRefunded, nextOrderStatus.name(), nextSagaStatus.name(), order.orderId()
+                amount.value(), nextOrderStatus.name(), nextSagaStatus.name(),
+                order.orderId(), order.refundedPaise(), amount.value()
         );
+        if (updated != 1) {
+            throw new InvalidStateTransitionException(
+                    "Concurrent refund or cumulative refund limit reached for order " + order.orderId());
+        }
 
         insertOutboxEvent(
                 order.orderId(),
@@ -285,6 +296,36 @@ public class ApprovalGateService {
                 amount.value(),
                 "{\"ledgerId\":\"" + ledgerId + "\",\"ticketId\":\"" + ticketId + "\",\"amountPaise\":" + amount.value() + "}"
         );
+    }
+
+    private void validateRefundEligibility(OrderRecord order, MoneyPaise amount, ActionType requestedAction) {
+        if (requestedAction == ActionType.SAGA_COMPENSATION) {
+            return;
+        }
+        if (order.deliveredAt() == null) {
+            throw new InvalidStateTransitionException("Refund is not eligible before order delivery.");
+        }
+        Instant expiresAt = order.deliveredAt().plusSeconds(order.returnWindowDays() * 86_400L);
+        if (Instant.now().isAfter(expiresAt)) {
+            throw new InvalidStateTransitionException(
+                    "Refund is not eligible: the " + order.returnWindowDays() + "-day return window has expired.");
+        }
+
+        long eligiblePaise = order.items().stream()
+                .filter(OrderItemRecord::returnEligible)
+                .mapToLong(OrderItemRecord::lineTotalPaise)
+                .reduce(0L, Math::addExact);
+        long eligibleRemaining = Math.max(
+                0L,
+                Math.min(order.totalPaise(), eligiblePaise) - order.refundedPaise()
+        );
+        if (eligibleRemaining == 0L) {
+            throw new InvalidStateTransitionException("Refund is not eligible: no refundable items remain.");
+        }
+        if (amount.value() > eligibleRemaining) {
+            throw new InvalidStateTransitionException(
+                    "Requested amount exceeds the remaining value of return-eligible items.");
+        }
     }
 
     public String insertOutboxEvent(

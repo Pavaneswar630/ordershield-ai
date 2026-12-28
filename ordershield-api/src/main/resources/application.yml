@@ -96,12 +96,15 @@ app:
   redis:
     enabled: ${APP_REDIS_ENABLED:false}
   security:
-    jwt-secret: ${JWT_SECRET:ordershield-local-dev-secret-change-me-32-bytes-minimum}
+    jwt-secret: ${JWT_SECRET:}
     jwt-ttl-seconds: 28800
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
   mcp:
-    allowed-origins: ${MCP_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://localhost:8080}
-    api-key: ${MCP_API_KEY:ordershield-mcp-local-dev-key}
+    allowed-origins: ${MCP_ALLOWED_ORIGINS:}
+    api-key: ${MCP_API_KEY:}
+  seed:
+    ops-lead-email: ${ORDERSHIELD_OPS_LEAD_EMAIL:}
+    ops-lead-password: ${ORDERSHIELD_OPS_LEAD_PASSWORD:}
   rate-limit:
     requests-per-minute: 60

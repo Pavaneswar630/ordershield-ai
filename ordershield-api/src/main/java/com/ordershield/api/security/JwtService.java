@@ -34,7 +34,7 @@ public class JwtService {
     private final JsonMapper jsonMapper;
 
     public JwtService(
-            @Value("${app.security.jwt-secret:ordershield-local-dev-secret-change-me-32-bytes-minimum}") String secret,
+            @Value("${app.security.jwt-secret:}") String secret,
             @Value("${app.security.jwt-ttl-seconds:28800}") long ttlSeconds,
             JsonMapper jsonMapper) {
         if (secret == null || secret.getBytes(StandardCharsets.UTF_8).length < 32) {

@@ -13,13 +13,26 @@ public final class AgentToolContext {
     private AgentToolContext() {
     }
 
+    public static void recordToolCall(String toolName) {
+        Scope scope = CURRENT.get();
+        if (scope != null) {
+            scope.toolCalls().add(toolName);
+        }
+    }
+
     public static void set(String sessionId, String requestedBy) {
-        CURRENT.set(new Scope(sessionId, requestedBy, new ArrayList<>()));
+        set(sessionId, requestedBy, null);
+    }
+
+    public static void set(String sessionId, String requestedBy, String idempotencyKey) {
+        CURRENT.set(new Scope(sessionId, requestedBy, idempotencyKey, new ArrayList<>(), new ArrayList<>()));
     }
 
     public static Scope current() {
         Scope scope = CURRENT.get();
-        return scope != null ? scope : new Scope("mcp-or-anonymous", "system@ordershield.ai", new ArrayList<>());
+        return scope != null
+                ? scope
+                : new Scope("mcp-or-anonymous", "system@ordershield.ai", null, new ArrayList<>(), new ArrayList<>());
     }
 
     public static void recordTicketId(String ticketId) {
@@ -33,6 +46,11 @@ public final class AgentToolContext {
         CURRENT.remove();
     }
 
-    public record Scope(String sessionId, String requestedBy, List<String> createdTicketIds) {
+    public record Scope(
+            String sessionId,
+            String requestedBy,
+            String idempotencyKey,
+            List<String> createdTicketIds,
+            List<String> toolCalls) {
     }
 }

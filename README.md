@@ -39,16 +39,18 @@ flowchart LR
 | `AUTO_SAFE` | Standard return-backed refund **≤ ₹5,000.00** (`500_000` paise) | Executes atomically into `refund_ledger` + `AUTO_EXECUTED` ticket |
 | `APPROVAL_REQUIRED` | Refunds **> ₹5,000.00**, **no-return refunds**, or **stuck saga compensation** | Writes `PENDING_APPROVAL` ticket only. **Never** mutates `refund_ledger` until `POST /api/approvals/{id}/decide` approves as `OPS_LEAD` |
 
+Every refund submission and approval locks the order row, rechecks its current balance, and applies a conditional database update so concurrent split attempts cannot refund beyond the order total. Return-backed and no-return refunds are rejected server-side when the order is undelivered, outside its configured return window, or lacks enough return-eligible item value. API clients should reuse the same `Idempotency-Key` for retries; when omitted, OrderShield derives a stable key from order and request content instead of creating a random retry key.
+
 ---
 
-## Demo Credentials & Seed Data
+## Demo Accounts & Seed Data
 
 `DemoDataSeeder` (`ApplicationRunner`, `INSERT ... ON CONFLICT DO NOTHING`) seeds on startup:
 
-- **Demo Users** (password for all: `demo1234`)
+- **Limited demo users** (password for both: `demo1234`)
   - `customer@demo.com` (`CUSTOMER`)
   - `agent@demo.com` (`SUPPORT_AGENT`)
-  - `ops-lead@demo.com` (`OPS_LEAD`)
+- An `OPS_LEAD` account is **not seeded with public credentials**. Configure both `ORDERSHIELD_OPS_LEAD_EMAIL` and a private `ORDERSHIELD_OPS_LEAD_PASSWORD` (minimum 12 characters) to provision the approval reviewer.
 - **10 Realistic Marketplace Orders** including:
   - `ORD-AMZ-1001`: MacBook Air M4 open-box serial mismatch (₹1,19,999.00 → `APPROVAL_REQUIRED`)
   - `ORD-AMZ-1002`: Apparel return within 10-day window (₹2,299.00 → `AUTO_SAFE`)
@@ -69,6 +71,9 @@ gradle test
 
 # Run only evaluation suites
 gradle :ordershield-eval:eval
+
+# Run the 60-case live API suite against a disposable staging database
+python ordershield-eval/run_api_eval.py
 
 # Build Render-ready fat jar
 gradle :ordershield-api:bootJar
@@ -91,7 +96,7 @@ npm run build  # Type-checks and produces dist/
 
 ```bash
 cp .env.example .env
-# Add your GEMINI_API_KEY in .env (or add SPRING_PROFILES_ACTIVE=local,nokey to test without Gemini)
+# Add a random JWT_SECRET (at least 32 bytes) to .env; optionally add GEMINI_API_KEY or use the nokey profile.
 docker compose up --build
 ```
 
@@ -112,12 +117,20 @@ SPRING_PROFILES_ACTIVE=local,kafka APP_SAGA_BROKER=kafka APP_REDIS_ENABLED=true 
 | `DATABASE_URL` | **Yes** | JDBC URL, e.g. `jdbc:postgresql://<neon-host>/ordershield?sslmode=require` |
 | `DATABASE_USERNAME` | **Yes** | Neon / Postgres username |
 | `DATABASE_PASSWORD` | **Yes** | Neon / Postgres password |
-| `JWT_SECRET` | **Yes (prod)** | Random string ≥ 32 bytes for HS256 JWT signing |
+| `JWT_SECRET` | **Yes** | Random string ≥ 32 bytes for HS256 JWT signing; there is no committed default |
 | `CORS_ALLOWED_ORIGINS` | Yes (prod) | Your Vercel domain, e.g. `https://ordershield-ai.vercel.app` |
-| `MCP_ALLOWED_ORIGINS` | Yes (prod) | Comma-separated allowlist validated by `McpOriginAndAuthFilter` |
-| `MCP_API_KEY` | Recommended | Shared secret for external MCP clients via `X-MCP-API-Key` header |
+| `MCP_ALLOWED_ORIGINS` | **Yes** | Comma-separated allowlist validated on every MCP request; unset means `/mcp` rejects all origins |
+| `MCP_API_KEY` | Optional | Set a strong secret to enable `X-MCP-API-Key` authentication; no default key is configured. MCP requests always require an allowlisted `Origin`. |
+| `ORDERSHIELD_OPS_LEAD_EMAIL` | Required for approvals | Explicit reviewer account email; no public OPS_LEAD account is seeded |
+| `ORDERSHIELD_OPS_LEAD_PASSWORD` | Required for approvals | Explicit reviewer password (minimum 12 characters) |
 | `APP_SAGA_BROKER` | No | `outbox` (default) or `kafka` |
 | `APP_REDIS_ENABLED` | No | `false` (default) or `true` |
+
+### Live dispute API evaluation
+
+The 60 labelled scenarios in `ordershield-eval/run_api_eval.py` cover prompt-injection strings, cumulative split-refund boundaries, refund thresholds, no-return approvals, stuck-saga compensation, and expired/active return windows. The suite writes action/tool/citation accuracy, p50/p95 latency, estimated token counts, and optionally estimated provider cost into `ordershield-eval/eval_summary.md` plus per-case JSON. Its default 1.05-second spacing stays below the API's 60-request/minute limiter.
+
+Run it only against an isolated, freshly seeded database: successful `AUTO_SAFE` cases create real refund ledger entries. Credentials can be supplied with `ORDERSHIELD_EVAL_EMAIL` and `ORDERSHIELD_EVAL_PASSWORD`; USD pricing per million tokens can be supplied with `--input-cost-per-million` and `--output-cost-per-million`. Idempotency keys are stable per case (`v1`) so reruns replay each case instead of issuing duplicate refunds.
 
 ---
 
@@ -135,7 +148,7 @@ SPRING_PROFILES_ACTIVE=local,kafka APP_SAGA_BROKER=kafka APP_REDIS_ENABLED=true 
    ```text
    -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=35.0 -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -Xss256k
    ```
-4. Set environment variables (`SPRING_PROFILES_ACTIVE=prod`, `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `GEMINI_API_KEY`, `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `MCP_ALLOWED_ORIGINS`, `MCP_API_KEY`).
+4. Set environment variables (`SPRING_PROFILES_ACTIVE=prod`, `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD`, `GEMINI_API_KEY`, `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `MCP_ALLOWED_ORIGINS`, and private OPS_LEAD credentials; set `MCP_API_KEY` only when using API-key auth).
 5. Health check path: `/actuator/health/readiness`.
 
 ### 3. Vercel Frontend
@@ -147,7 +160,7 @@ SPRING_PROFILES_ACTIVE=local,kafka APP_SAGA_BROKER=kafka APP_REDIS_ENABLED=true 
 
 ## MCP Endpoint Usage (`MODERN` Protocol)
 
-Endpoint: `POST /mcp` (stateless, requires `Origin` in allowlist + either `Authorization: Bearer <JWT>` with `SUPPORT_AGENT`/`OPS_LEAD` role or `X-MCP-API-Key`).
+Endpoint: `POST /mcp` (stateless, requires an allowlisted `Origin` on every request + either `Authorization: Bearer <JWT>` with `SUPPORT_AGENT`/`OPS_LEAD` role or `X-MCP-API-Key` when `MCP_API_KEY` is explicitly configured).
 
 Exposed tools:
 - Read-only: `getOrderTimeline`, `inspectSagaEvents`, `verifyReturnWindow`

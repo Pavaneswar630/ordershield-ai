@@ -94,6 +94,26 @@ public class OrderQueryService {
         );
     }
 
+    public OrderRecord lockOrder(String orderId) {
+        List<OrderRecord> rows = jdbcTemplate.query(
+                "SELECT * FROM orders WHERE order_id = ? FOR UPDATE",
+                (rs, rowNum) -> mapOrder(rs, List.of()),
+                orderId
+        );
+        if (rows.isEmpty()) {
+            throw new ResourceNotFoundException("Order not found: " + orderId);
+        }
+        OrderRecord order = rows.getFirst();
+        return new OrderRecord(
+                order.orderId(), order.customerId(), order.marketplace(), order.orderStatus(), order.sagaStatus(),
+                order.currency(), order.subtotalPaise(), order.discountPaise(), order.shippingPaise(),
+                order.totalPaise(), order.refundedPaise(), order.paymentRef(), order.shipmentTrackingId(),
+                order.splitShipment(), order.openBoxDelivery(), order.promisedDeliveryAt(), order.deliveredAt(),
+                order.returnWindowDays(), order.placedAt(), order.updatedAt(), order.version(),
+                findItemsByOrder(orderId)
+        );
+    }
+
     public List<OrderItemRecord> findItemsByOrder(String orderId) {
         return jdbcTemplate.query(
                 "SELECT * FROM order_items WHERE order_id = ? ORDER BY shipment_group, item_id",

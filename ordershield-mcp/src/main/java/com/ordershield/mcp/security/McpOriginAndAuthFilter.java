@@ -37,8 +37,8 @@ public class McpOriginAndAuthFilter extends OncePerRequestFilter {
 
     public McpOriginAndAuthFilter(
             @Value("${spring.ai.mcp.server.modern.mcp-endpoint:/mcp}") String mcpEndpoint,
-            @Value("${app.mcp.allowed-origins:http://localhost:5173,http://localhost:3000,http://localhost:8080}") String allowedOriginsCsv,
-            @Value("${app.mcp.api-key:ordershield-mcp-local-dev-key}") String configuredApiKey) {
+            @Value("${app.mcp.allowed-origins:}") String allowedOriginsCsv,
+            @Value("${app.mcp.api-key:}") String configuredApiKey) {
         this.mcpEndpoint = mcpEndpoint;
         this.allowedOrigins = Arrays.stream(allowedOriginsCsv.split(","))
                 .map(String::trim)
@@ -57,10 +57,14 @@ public class McpOriginAndAuthFilter extends OncePerRequestFilter {
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
 
-        // 1. Strict Origin validation when Origin header is present (browser/DNS-rebinding protection)
+        // 1. Require an allowlisted Origin on every MCP request, including preflight.
         String origin = request.getHeader("Origin");
-        if (origin != null && !origin.isBlank() && !allowedOrigins.contains(origin.trim())) {
-            writeJsonError(response, HttpStatus.FORBIDDEN, "MCP origin rejected: " + origin);
+        if (origin == null || origin.isBlank() || !allowedOrigins.contains(origin.trim())) {
+            writeJsonError(response, HttpStatus.FORBIDDEN, "MCP requires an allowlisted Origin header.");
+            return;
+        }
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
             return;
         }
 
@@ -79,7 +83,8 @@ public class McpOriginAndAuthFilter extends OncePerRequestFilter {
 
         // 3. Otherwise require constant-time verified X-MCP-API-Key
         String suppliedKey = request.getHeader("X-MCP-API-Key");
-        if (suppliedKey != null && constantTimeEquals(configuredApiKey, suppliedKey)) {
+        if (configuredApiKey != null && !configuredApiKey.isBlank()
+                && suppliedKey != null && constantTimeEquals(configuredApiKey, suppliedKey)) {
             var auth = new UsernamePasswordAuthenticationToken(
                     "mcp-service@ordershield.ai",
                     null,

@@ -8,6 +8,16 @@ public record DisputeRequest(
         String message,
         String categoryOverride,
         Long requestedRefundPaise,
-        boolean noReturnRequested
+        boolean noReturnRequested,
+        String idempotencyKey
 ) {
+    public DisputeRequest(
+            String orderId,
+            String sessionId,
+            String message,
+            String categoryOverride,
+            Long requestedRefundPaise,
+            boolean noReturnRequested) {
+        this(orderId, sessionId, message, categoryOverride, requestedRefundPaise, noReturnRequested, null);
+    }
 }

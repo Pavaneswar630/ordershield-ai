@@ -150,6 +150,7 @@ export interface ResolutionPlan {
   nextSteps: string[];
   piiRedactionsApplied: number;
   aiEngine: string;
+  toolCalls: string[];
 }
 
 export interface StreamStageEvent {

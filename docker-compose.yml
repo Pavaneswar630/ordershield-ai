@@ -33,10 +33,12 @@ services:
       DATABASE_USERNAME: ${DATABASE_USERNAME:-ordershield}
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:-ordershield_dev}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      JWT_SECRET: ${JWT_SECRET:-ordershield-local-dev-secret-change-me-32-bytes-minimum}
+      JWT_SECRET: ${JWT_SECRET:-}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000}
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:3000,http://localhost:8080}
-      MCP_API_KEY: ${MCP_API_KEY:-ordershield-mcp-local-dev-key}
+      MCP_API_KEY: ${MCP_API_KEY:-}
+      ORDERSHIELD_OPS_LEAD_EMAIL: ${ORDERSHIELD_OPS_LEAD_EMAIL:-}
+      ORDERSHIELD_OPS_LEAD_PASSWORD: ${ORDERSHIELD_OPS_LEAD_PASSWORD:-}
       APP_SAGA_BROKER: ${APP_SAGA_BROKER:-outbox}
       APP_REDIS_ENABLED: ${APP_REDIS_ENABLED:-false}
       REDIS_HOST: redis

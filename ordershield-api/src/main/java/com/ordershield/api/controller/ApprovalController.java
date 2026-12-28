@@ -47,7 +47,7 @@ public class ApprovalController {
             @PathVariable String id,
             @Valid @RequestBody DecisionRequest request,
             Authentication authentication) {
-        String reviewer = authentication != null ? authentication.getName() : "ops-lead@demo.com";
+        String reviewer = authentication.getName();
         boolean approve = "APPROVE".equalsIgnoreCase(request.decision())
                 || "APPROVED".equalsIgnoreCase(request.decision());
         return approvalGateService.decideApproval(id, approve, reviewer, request.notes());

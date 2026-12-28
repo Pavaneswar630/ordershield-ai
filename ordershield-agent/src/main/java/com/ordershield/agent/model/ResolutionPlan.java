@@ -21,6 +21,7 @@ public record ResolutionPlan(
         String customerMessage,
         List<String> nextSteps,
         int piiRedactionsApplied,
-        String aiEngine
+        String aiEngine,
+        List<String> toolCalls
 ) {
 }
