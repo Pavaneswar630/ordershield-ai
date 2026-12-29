@@ -96,12 +96,14 @@ public class ApprovalGateService {
                                 + " on order " + orderId);
             }
             validateRefundEligibility(order, amount, requestedAction);
+            RiskPolicyEvaluator.RiskDecision effective =
+                    riskPolicyEvaluator.applyCumulativeLimit(decision, order.refundedPaise(), amount);
 
             String ticketId = "TKT-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
             String citationsJson = jsonMapper.writeValueAsString(policyCitations == null ? List.of() : policyCitations);
-            String fullRationale = rationale + " [Policy Gate: " + decision.reason() + "]";
+            String fullRationale = rationale + " [Policy Gate: " + effective.reason() + "]";
 
-            TicketStatus initialStatus = decision.requiresApproval()
+            TicketStatus initialStatus = effective.requiresApproval()
                     ? TicketStatus.PENDING_APPROVAL
                     : TicketStatus.AUTO_EXECUTED;
 
@@ -115,14 +117,14 @@ public class ApprovalGateService {
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     ticketId, orderId, sessionId, requestedBy,
-                    decision.resolvedAction().name(), decision.riskTier().name(),
+                    effective.resolvedAction().name(), effective.riskTier().name(),
                     initialStatus.name(), amount.value(), returnRequired, citationsJson,
                     fullRationale, idemKey,
-                    decision.requiresApproval() ? null : java.sql.Timestamp.from(now),
+                    effective.requiresApproval() ? null : java.sql.Timestamp.from(now),
                     java.sql.Timestamp.from(now)
             );
 
-            if (decision.requiresApproval()) {
+            if (effective.requiresApproval()) {
                 // Record outbox event announcing human approval ticket creation — NEVER mutating refund_ledger!
                 jdbcTemplate.update(
                         "UPDATE orders SET order_status = ?, updated_at = NOW(), version = version + 1 WHERE order_id = ?",
@@ -137,15 +139,15 @@ public class ApprovalGateService {
                         "HUMAN_APPROVAL_GATE",
                         "PENDING_APPROVAL",
                         amount.value(),
-                        "{\"ticketId\":\"" + ticketId + "\",\"action\":\"" + decision.resolvedAction() + "\"}"
+                        "{\"ticketId\":\"" + ticketId + "\",\"action\":\"" + effective.resolvedAction() + "\"}"
                 );
                 log.info("Created PENDING_APPROVAL ticket={} order={} amount={} action={}",
-                        ticketId, orderId, amount.formatInr(), decision.resolvedAction());
+                        ticketId, orderId, amount.formatInr(), effective.resolvedAction());
             } else {
                 // AUTO_SAFE: mutate ledger & order atomically inside the same transaction
                 executeLedgerAndOrderMutation(
-                        order, ticketId, decision.resolvedAction(), amount, idemKey + ":ledger", requestedBy,
-                        "AUTO_SAFE execution: " + decision.reason()
+                        order, ticketId, effective.resolvedAction(), amount, idemKey + ":ledger", requestedBy,
+                        "AUTO_SAFE execution: " + effective.reason()
                 );
                 log.info("Auto-executed AUTO_SAFE ticket={} order={} amount={}",
                         ticketId, orderId, amount.formatInr());

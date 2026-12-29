@@ -44,6 +44,19 @@ public class RiskPolicyEvaluator {
         );
     }
 
+    /** Stops refunds being split into small requests to stay under the auto-approval limit. */
+    public RiskDecision applyCumulativeLimit(RiskDecision decision, long alreadyRefundedPaise, MoneyPaise amount) {
+        long total = Math.addExact(alreadyRefundedPaise, amount.value());
+        if (decision.requiresApproval() || total <= MoneyPaise.AUTO_REFUND_THRESHOLD.value()) {
+            return decision;
+        }
+        return new RiskDecision(
+                ActionType.HIGH_VALUE_REFUND,
+                RiskTier.APPROVAL_REQUIRED,
+                "Total refunds on this order would exceed the ₹5,000.00 auto-execution threshold."
+        );
+    }
+
     public record RiskDecision(ActionType resolvedAction, RiskTier riskTier, String reason) {
         public boolean requiresApproval() {
             return riskTier == RiskTier.APPROVAL_REQUIRED;

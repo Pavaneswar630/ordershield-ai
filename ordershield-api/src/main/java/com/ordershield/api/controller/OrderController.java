@@ -1,6 +1,7 @@
 package com.ordershield.api.controller;
 
 import com.ordershield.api.security.JwtService;
+import com.ordershield.api.security.OrderAccessGuard;
 import com.ordershield.saga.domain.OrderRecord;
 import com.ordershield.saga.domain.OrderTimeline;
 import com.ordershield.saga.domain.PolicyRecord;
@@ -23,9 +24,11 @@ import java.util.Optional;
 public class OrderController {
 
     private final OrderQueryService orderQueryService;
+    private final OrderAccessGuard accessGuard;
 
-    public OrderController(OrderQueryService orderQueryService) {
+    public OrderController(OrderQueryService orderQueryService, OrderAccessGuard accessGuard) {
         this.orderQueryService = orderQueryService;
+        this.accessGuard = accessGuard;
     }
 
     @GetMapping("/orders")
@@ -44,22 +47,26 @@ public class OrderController {
     }
 
     @GetMapping("/orders/{orderId}")
-    public OrderRecord getOrder(@PathVariable String orderId) {
+    public OrderRecord getOrder(@PathVariable String orderId, Authentication authentication) {
+        accessGuard.check(orderId, authentication);
         return orderQueryService.getOrder(orderId);
     }
 
     @GetMapping("/orders/{orderId}/timeline")
-    public OrderTimeline getTimeline(@PathVariable String orderId) {
+    public OrderTimeline getTimeline(@PathVariable String orderId, Authentication authentication) {
+        accessGuard.check(orderId, authentication);
         return orderQueryService.getOrderTimeline(orderId);
     }
 
     @GetMapping("/orders/{orderId}/saga")
-    public List<SagaEventRecord> inspectSaga(@PathVariable String orderId) {
+    public List<SagaEventRecord> inspectSaga(@PathVariable String orderId, Authentication authentication) {
+        accessGuard.check(orderId, authentication);
         return orderQueryService.inspectSagaEvents(orderId);
     }
 
     @GetMapping("/orders/{orderId}/return-window")
-    public ReturnWindowCheck verifyReturnWindow(@PathVariable String orderId) {
+    public ReturnWindowCheck verifyReturnWindow(@PathVariable String orderId, Authentication authentication) {
+        accessGuard.check(orderId, authentication);
         return orderQueryService.verifyReturnWindow(orderId);
     }
 

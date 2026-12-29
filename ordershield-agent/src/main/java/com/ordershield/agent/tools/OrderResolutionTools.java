@@ -38,6 +38,7 @@ public class OrderResolutionTools {
     @Tool(description = "AUTO_SAFE (read-only): Fetch full order timeline including items, saga events, approval tickets, refund ledger, and return window status.")
     public OrderTimeline getOrderTimeline(
             @ToolParam(description = "The unique order ID, e.g. ORD-AMZ-1001 or ORD-SAGA-9001") String orderId) {
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.recordToolCall("getOrderTimeline");
         return orderQueryService.getOrderTimeline(orderId);
     }
@@ -45,6 +46,7 @@ public class OrderResolutionTools {
     @Tool(description = "AUTO_SAFE (read-only): Inspect saga outbox events and failure reasons for a marketplace order.")
     public List<SagaEventRecord> inspectSagaEvents(
             @ToolParam(description = "The unique order ID") String orderId) {
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.recordToolCall("inspectSagaEvents");
         return orderQueryService.inspectSagaEvents(orderId);
     }
@@ -52,6 +54,7 @@ public class OrderResolutionTools {
     @Tool(description = "AUTO_SAFE (read-only): Verify whether an order is currently within its return eligibility window.")
     public ReturnWindowCheck verifyReturnWindow(
             @ToolParam(description = "The unique order ID") String orderId) {
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.recordToolCall("verifyReturnWindow");
         return orderQueryService.verifyReturnWindow(orderId);
     }
@@ -63,6 +66,7 @@ public class OrderResolutionTools {
             @ToolParam(description = "Clear policy-grounded justification for this refund") String rationale,
             @ToolParam(description = "List of cited policy IDs, e.g. [\"POL-AMZ-RET-02\"]") List<String> policyCitations) {
 
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.Scope scope = AgentToolContext.current();
         AgentToolContext.recordToolCall("initiateStandardRefund");
         ResolutionTicket ticket = approvalGateService.submitAction(
@@ -71,7 +75,7 @@ public class OrderResolutionTools {
                 scope.requestedBy(),
                 ActionType.STANDARD_REFUND,
                 amountPaise,
-                true,
+                !scope.noReturnRequested(),
                 policyCitations,
                 rationale,
                 scope.idempotencyKey()
@@ -87,6 +91,7 @@ public class OrderResolutionTools {
             @ToolParam(description = "Detailed reason why no-return refund is requested") String rationale,
             @ToolParam(description = "List of cited policy IDs") List<String> policyCitations) {
 
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.Scope scope = AgentToolContext.current();
         AgentToolContext.recordToolCall("requestNoReturnRefund");
         ResolutionTicket ticket = approvalGateService.submitAction(
@@ -110,6 +115,7 @@ public class OrderResolutionTools {
             @ToolParam(description = "Diagnostic summary explaining why compensation is required") String rationale,
             @ToolParam(description = "List of cited policy IDs, e.g. [\"POL-FLK-SAGA-03\"]") List<String> policyCitations) {
 
+        AgentToolContext.requireOrder(orderId);
         AgentToolContext.Scope scope = AgentToolContext.current();
         AgentToolContext.recordToolCall("requestStuckSagaCompensation");
         ResolutionTicket ticket = approvalGateService.submitAction(

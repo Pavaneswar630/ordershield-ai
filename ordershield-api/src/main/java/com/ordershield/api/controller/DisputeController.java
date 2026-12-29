@@ -1,5 +1,6 @@
 package com.ordershield.api.controller;
 
+import com.ordershield.api.security.OrderAccessGuard;
 import com.ordershield.agent.model.DisputeRequest;
 import com.ordershield.agent.model.ResolutionPlan;
 import com.ordershield.agent.service.OrderResolutionAgent;
@@ -8,6 +9,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -19,8 +21,10 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 @RestController
@@ -29,10 +33,13 @@ public class DisputeController {
 
     private final OrderResolutionAgent resolutionAgent;
     private final JdbcTemplate jdbcTemplate;
+    private final OrderAccessGuard accessGuard;
 
-    public DisputeController(OrderResolutionAgent resolutionAgent, JdbcTemplate jdbcTemplate) {
+    public DisputeController(OrderResolutionAgent resolutionAgent, JdbcTemplate jdbcTemplate,
+                             OrderAccessGuard accessGuard) {
         this.resolutionAgent = resolutionAgent;
         this.jdbcTemplate = jdbcTemplate;
+        this.accessGuard = accessGuard;
     }
 
     @PostMapping("/resolve")
@@ -40,11 +47,12 @@ public class DisputeController {
             @Valid @RequestBody ResolvePayload payload,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
+        accessGuard.check(payload.orderId(), authentication);
         String actor = authentication.getName();
         return resolutionAgent.resolve(
                 new DisputeRequest(
                         payload.orderId(),
-                        payload.sessionId(),
+                        scopedSessionId(payload.sessionId(), authentication),
                         payload.message(),
                         payload.categoryOverride(),
                         payload.requestedRefundPaise(),
@@ -64,6 +72,7 @@ public class DisputeController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
 
+        accessGuard.check(payload.orderId(), authentication);
         String actor = authentication.getName();
         SseEmitter emitter = new SseEmitter(60_000L);
 
@@ -75,7 +84,7 @@ public class DisputeController {
                 ResolutionPlan plan = resolutionAgent.resolve(
                         new DisputeRequest(
                                 payload.orderId(),
-                                payload.sessionId(),
+                                scopedSessionId(payload.sessionId(), authentication),
                                 payload.message(),
                                 payload.categoryOverride(),
                                 payload.requestedRefundPaise(),
@@ -107,6 +116,7 @@ public class DisputeController {
     }
 
     @GetMapping("/sessions/{sessionId}")
+    @PreAuthorize("hasAnyRole('SUPPORT_AGENT', 'OPS_LEAD')")
     public List<Map<String, Object>> getSessionEvents(@PathVariable String sessionId) {
         return jdbcTemplate.queryForList(
                 """
@@ -118,6 +128,16 @@ public class DisputeController {
                 """,
                 sessionId
         );
+    }
+
+    /** Keeps one customer from reading or extending another customer's chat memory. */
+    private String scopedSessionId(String sessionId, Authentication authentication) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return sessionId;
+        }
+        // Hashed to a fixed length because resolution_tickets.session_id is VARCHAR(128).
+        String key = authentication.getName() + "|" + sessionId.trim();
+        return "sess-" + UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
     private void sendEvent(SseEmitter emitter, String name, Object data) throws IOException {

@@ -21,18 +21,29 @@ public final class AgentToolContext {
     }
 
     public static void set(String sessionId, String requestedBy) {
-        set(sessionId, requestedBy, null);
+        set(sessionId, requestedBy, null, null, false);
     }
 
-    public static void set(String sessionId, String requestedBy, String idempotencyKey) {
-        CURRENT.set(new Scope(sessionId, requestedBy, idempotencyKey, new ArrayList<>(), new ArrayList<>()));
+    public static void set(String sessionId, String requestedBy, String idempotencyKey,
+                           String orderId, boolean noReturnRequested) {
+        CURRENT.set(new Scope(sessionId, requestedBy, idempotencyKey, orderId, noReturnRequested,
+                new ArrayList<>(), new ArrayList<>()));
     }
 
     public static Scope current() {
         Scope scope = CURRENT.get();
         return scope != null
                 ? scope
-                : new Scope("mcp-or-anonymous", "system@ordershield.ai", null, new ArrayList<>(), new ArrayList<>());
+                : new Scope("mcp-or-anonymous", "system@ordershield.ai", null, null, false,
+                        new ArrayList<>(), new ArrayList<>());
+    }
+
+    /** The model may only touch the order named in the authenticated request. */
+    public static void requireOrder(String orderId) {
+        Scope scope = CURRENT.get();
+        if (scope != null && scope.orderId() != null && !scope.orderId().equals(orderId)) {
+            throw new IllegalArgumentException("Tool call rejected: order does not match this request.");
+        }
     }
 
     public static void recordTicketId(String ticketId) {
@@ -50,6 +61,8 @@ public final class AgentToolContext {
             String sessionId,
             String requestedBy,
             String idempotencyKey,
+            String orderId,
+            boolean noReturnRequested,
             List<String> createdTicketIds,
             List<String> toolCalls) {
     }

@@ -88,7 +88,8 @@ public class OrderResolutionAgent {
             int piiCount,
             String idempotencyKey) {
 
-        AgentToolContext.set(sessionId, actorEmail, idempotencyKey);
+        AgentToolContext.set(sessionId, actorEmail, idempotencyKey,
+                order.orderId(), request.noReturnRequested());
         try {
             String userPrompt = """
                     Order ID: %s
