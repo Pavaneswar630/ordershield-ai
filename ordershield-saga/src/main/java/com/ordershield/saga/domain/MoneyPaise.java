@@ -1,8 +1,5 @@
 package com.ordershield.saga.domain;
 
-import java.text.NumberFormat;
-import java.util.Locale;
-
 /**
  * Immutable monetary value represented strictly as integer paise (1 INR = 100 paise).
  * Zero floating-point arithmetic anywhere in OrderShield AI.
@@ -93,9 +90,26 @@ public record MoneyPaise(long value) implements Comparable<MoneyPaise> {
     public String formatInr() {
         long rupees = wholeRupees();
         long paise = remainingPaise();
-        NumberFormat indianGrouping = NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN"));
         String paiseStr = paise < 10L ? "0" + paise : Long.toString(paise);
-        return "₹" + indianGrouping.format(rupees) + "." + paiseStr;
+        return "₹" + formatIndianGrouping(rupees) + "." + paiseStr;
+    }
+
+    private static String formatIndianGrouping(long amount) {
+        String digits = Long.toString(amount);
+        if (digits.length() <= 3) {
+            return digits;
+        }
+
+        int firstGroupLength = (digits.length() - 3) % 2;
+        if (firstGroupLength == 0) {
+            firstGroupLength = 2;
+        }
+        StringBuilder grouped = new StringBuilder(digits.length() + digits.length() / 2);
+        grouped.append(digits, 0, firstGroupLength);
+        for (int index = firstGroupLength; index < digits.length() - 3; index += 2) {
+            grouped.append(',').append(digits, index, index + 2);
+        }
+        return grouped.append(',').append(digits, digits.length() - 3, digits.length()).toString();
     }
 
     @Override
