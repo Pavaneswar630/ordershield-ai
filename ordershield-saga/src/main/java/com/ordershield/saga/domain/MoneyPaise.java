@@ -93,7 +93,7 @@ public record MoneyPaise(long value) implements Comparable<MoneyPaise> {
     public String formatInr() {
         long rupees = wholeRupees();
         long paise = remainingPaise();
-        NumberFormat indianGrouping = NumberFormat.getIntegerInstance(Locale.of("en", "IN"));
+        NumberFormat indianGrouping = NumberFormat.getIntegerInstance(Locale.forLanguageTag("en-IN"));
         String paiseStr = paise < 10L ? "0" + paise : Long.toString(paise);
         return "₹" + indianGrouping.format(rupees) + "." + paiseStr;
     }

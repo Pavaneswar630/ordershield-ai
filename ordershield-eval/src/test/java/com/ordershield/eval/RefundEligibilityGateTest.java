@@ -16,6 +16,7 @@ import com.ordershield.saga.service.OrderQueryService;
 import com.ordershield.saga.service.RiskPolicyEvaluator;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -23,12 +24,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -37,7 +37,7 @@ import static org.mockito.Mockito.when;
 class RefundEligibilityGateTest {
 
     @Test
-    void expiredReturnIsRejectedBeforeIdempotencyClaimOrTicketCreation() {
+    void expiredReturnIsRejectedAndClaimMarkedFailed() {
         OrderRecord expiredOrder = order(0L, Instant.now().minus(Duration.ofDays(8)), true, 100_000L);
         OrderQueryService queryService = mock(OrderQueryService.class);
         when(queryService.lockOrder(expiredOrder.orderId())).thenReturn(expiredOrder);
@@ -51,11 +51,12 @@ class RefundEligibilityGateTest {
                 .hasMessageContaining("return window has expired");
 
         verify(queryService).lockOrder(expiredOrder.orderId());
-        verify(idempotencyService, never()).claimOrGetPrevious(any(), any(), any());
+        verifyClaimFailed(idempotencyService, "SUBMIT_STANDARD_REFUND",
+                "ORD-TEST-1|STANDARD_REFUND|50000|true");
     }
 
     @Test
-    void noReturnApprovalCannotBypassItemEligibility() {
+    void noReturnApprovalCannotBypassItemEligibilityAndClaimIsMarkedFailed() {
         OrderRecord ineligibleOrder = order(0L, Instant.now().minus(Duration.ofDays(1)), false, 100_000L);
         OrderQueryService queryService = mock(OrderQueryService.class);
         when(queryService.lockOrder(ineligibleOrder.orderId())).thenReturn(ineligibleOrder);
@@ -68,7 +69,8 @@ class RefundEligibilityGateTest {
                 .isInstanceOf(InvalidStateTransitionException.class)
                 .hasMessageContaining("no refundable items remain");
 
-        verify(idempotencyService, never()).claimOrGetPrevious(any(), any(), any());
+        verifyClaimFailed(idempotencyService, "SUBMIT_NO_RETURN_REFUND",
+                "ORD-TEST-1|NO_RETURN_REFUND|50000|false");
     }
 
     @Test
@@ -86,7 +88,8 @@ class RefundEligibilityGateTest {
                 .hasMessageContaining("exceeds refundable balance");
 
         verify(queryService).lockOrder(partiallyRefundedOrder.orderId());
-        verify(idempotencyService, never()).claimOrGetPrevious(any(), any(), any());
+        verifyClaimFailed(idempotencyService, "SUBMIT_STANDARD_REFUND",
+                "ORD-TEST-1|STANDARD_REFUND|2000|true");
     }
 
     @Test
@@ -121,6 +124,16 @@ class RefundEligibilityGateTest {
         return new ApprovalGateService(
                 mock(JdbcTemplate.class),
                 queryService, new RiskPolicyEvaluator(), idempotencyService, null);
+    }
+
+    private static void verifyClaimFailed(
+            IdempotencyService idempotencyService,
+            String operation,
+            String canonicalPayload) {
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(idempotencyService).claimOrGetPrevious(
+                keyCaptor.capture(), eq(operation), eq(canonicalPayload));
+        verify(idempotencyService).markFailed(keyCaptor.getValue());
     }
 
     private static OrderRecord order(long refunded, Instant deliveredAt, boolean returnEligible, long itemTotal) {
